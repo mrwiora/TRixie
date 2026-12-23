@@ -1,0 +1,24 @@
+# TRixie behind Caddy, which gets the HTTPS certificate by itself.
+# Set the domain first: echo "TRIXIE_DOMAIN=found.example.com" > .env
+services:
+  trixie:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      TRIXIE_PUBLIC_URL: https://${TRIXIE_DOMAIN:?set TRIXIE_DOMAIN in .env}
+    volumes:
+      - data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${TRIXIE_DOMAIN} --to trixie:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+volumes:
+  data:
+  certificates:

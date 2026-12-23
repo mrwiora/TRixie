@@ -1,0 +1,7 @@
+**/node_modules
+build
+.git
+**/*.db*
+server/internal/web/dist/assets
+server/internal/web/dist/index.html
+server/internal/web/dist/icon.svg

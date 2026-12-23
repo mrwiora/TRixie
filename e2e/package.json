@@ -1,0 +1,7 @@
+{
+  "name": "trixie-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=4 *.test.js" },
+  "devDependencies": { "playwright": "1.65.1" }
+}

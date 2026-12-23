@@ -1,0 +1,26 @@
+{{define "head"}}<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TRixie</title>
+<style>
+:root { color-scheme: light dark; --bg: #f4f6f5; --card: #fff; --text: #17211d; --muted: #55635d; --line: #d8dfdc; --accent: #0b6b4f; --on-accent: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101513; --card: #1a211e; --text: #e8eeeb; --muted: #a3b1ab; --line: #303a36; --accent: #57c8a0; --on-accent: #06251a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.5 system-ui, sans-serif; }
+main { max-width: 30rem; margin: 0 auto; padding: 2.5rem 1rem; }
+h1 { font-size: 1.6rem; line-height: 1.2; margin: 0 0 .5rem; }
+h2 { font-size: 1.15rem; margin: 0 0 .75rem; }
+p { margin: 0 0 1.25rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
+.item p { margin: 0; }
+.item strong { font-size: 1.15rem; }
+.contacts { display: grid; gap: .6rem; }
+.contacts a { display: block; padding: .8rem 1rem; border-radius: .5rem; background: var(--accent); color: var(--on-accent); text-align: center; text-decoration: none; font-weight: 600; }
+a { color: var(--accent); }
+a:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+</style>
+</head>
+<body><main>{{end}}
+{{define "foot"}}</main></body></html>{{end}}

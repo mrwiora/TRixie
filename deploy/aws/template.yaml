@@ -1,0 +1,228 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  TRixie 2: QR stickers for lost items. One Lambda function serves finder pages, web app and API
+  from one DynamoDB table; access is checked by the function itself, so AWS and the standard
+  server behave the same.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: S3 bucket that holds the Lambda package
+  CodeKey:
+    Type: String
+    Description: S3 key of the Lambda package; use a new key for every version
+  CustomDomain:
+    Type: String
+    Default: ""
+    Description: Address printed on the stickers, e.g. found.example.com. Empty uses the API Gateway address.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Route 53 hosted zone of the custom domain; required with CustomDomain
+
+Rules:
+  DomainNeedsZone:
+    RuleCondition: !Not [!Equals [!Ref CustomDomain, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref HostedZoneId, ""]]
+        AssertDescription: HostedZoneId is required with CustomDomain
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref CustomDomain, ""]]
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: only copy of all owners, items & sticker links
+        must: ["PK/SK schema matches server/internal/store/dynamodb.go", "keep DeletionPolicy Retain: lost table -> all stickers dead"]
+        mutable: must-never-change
+        mutability: {PointInTimeRecoverySpecification: review-required}
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  FunctionLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      RetentionInDays: 14
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: trixie
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt Table.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt FunctionLogs.Arn
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: TRixie finder pages, web app and API
+      Runtime: provided.al2023
+      Architectures: [arm64]
+      Handler: bootstrap
+      MemorySize: 256
+      Timeout: 20
+      Role: !GetAtt Role.Arn
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+      LoggingConfig:
+        LogGroup: !Ref FunctionLogs
+      Environment:
+        Variables:
+          TRIXIE_DB: !Sub "dynamodb:${Table}"
+          TRIXIE_PUBLIC_URL: !If
+            - HasDomain
+            - !Sub "https://${CustomDomain}"
+            - !Sub "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Function.Arn
+      PayloadFormatVersion: "2.0"
+
+  PublicRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: $default
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${Integration}"
+
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: separate route only for its own rate limit; auth = bearer secret checked in fn
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: ANY /api/{proxy+}
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${Integration}"
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [PublicRoute, ApiRoute]
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: rate limits cap cost & slow down guessing of old 32-bit sticker signatures
+        must: ["keep a low DefaultRouteSettings limit"]
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 20
+      RouteSettings:
+        ANY /api/{proxy+}:
+          ThrottlingRateLimit: 20
+          ThrottlingBurstLimit: 50
+
+  Permission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*"
+
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref CustomDomain
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref CustomDomain
+          HostedZoneId: !Ref HostedZoneId
+
+  Domain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: address printed on stickers
+        must: ["change -> every printed sticker dead"]
+        mutable: must-never-change
+    Properties:
+      DomainName: !Ref CustomDomain
+      DomainNameConfigurations:
+        - CertificateArn: !Ref Certificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  Mapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    Properties:
+      ApiId: !Ref Api
+      DomainName: !Ref Domain
+      Stage: !Ref Stage
+
+  DnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref CustomDomain
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt Domain.RegionalDomainName
+        HostedZoneId: !GetAtt Domain.RegionalHostedZoneId
+
+Outputs:
+  PublicUrl:
+    Description: Address of this installation
+    Value: !If
+      - HasDomain
+      - !Sub "https://${CustomDomain}"
+      - !Sub "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  ApiUrl:
+    Description: Address that works even before the custom domain does
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  Database:
+    Description: Value for TRIXIE_DB when using the command line tool
+    Value: !Sub "dynamodb:${Table}"

@@ -1,0 +1,14 @@
+{{template "head" .}}
+<h1>{{.T.FoundTitle}}</h1>
+<section class="item"><strong>{{.Code}}</strong>{{with .Description}}<p>{{.}}</p>{{end}}</section>
+{{if .Owners}}<p>{{.T.FoundText}}</p>{{else}}<p>{{.T.NoContact}}</p>{{end}}
+{{range .Owners}}{{$owner := .}}<section>
+<h2>{{.Name}}</h2>
+<div class="contacts">
+{{range .Contacts}}{{if eq .Kind "email"}}<a href="mailto:{{.Target}}?subject={{$owner.Subject}}&amp;body={{$owner.Message}}">{{.Label}}</a>
+{{else if eq .Kind "call"}}<a href="tel:{{.Target}}">{{.Label}}</a>
+{{else if eq .Kind "sms"}}<a href="sms:{{.Target}}?body={{$owner.Message}}">{{.Label}}</a>
+{{else if eq .Kind "whatsapp"}}<a href="https://wa.me/{{.Target}}?text={{$owner.Message}}">{{.Label}}</a>
+{{end}}{{end}}</div>
+</section>{{end}}
+{{template "foot" .}}
